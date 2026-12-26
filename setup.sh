@@ -1,13 +1,22 @@
+
 #!/usr/bin/env bash
 
-set -euo pipefail
+set -Eeuo pipefail
+
+echo "==> Checking DNF5..."
+if ! command -v dnf5 >/dev/null 2>&1; then
+    echo "ERROR: DNF5 is not installed."
+    exit 1
+fi
 
 echo "==> Updating system packages..."
-sudo dnf upgrade -y
+sudo dnf5 upgrade --refresh -y
 
-echo "==> Installing development tools and dependencies..."
-sudo dnf groupinstall -y "Development Tools"
-sudo dnf install -y \
+echo "==> Installing development tools..."
+sudo dnf5 group install -y development-tools
+
+echo "==> Installing development dependencies..."
+sudo dnf5 install -y \
     curl \
     git \
     wget \
@@ -17,12 +26,24 @@ sudo dnf install -y \
     pkgconf-pkg-config \
     rust \
     cargo \
-    rustfmt || true
+    rustfmt
 
 echo "==> Setting Zsh as default shell..."
-if [ "$SHELL" != "$(which zsh)" ]; then
-    chsh -s "$(which zsh)"
+ZSH_PATH="$(command -v zsh)"
+
+if ! grep -Fxq "$ZSH_PATH" /etc/shells; then
+    echo "Adding Zsh to /etc/shells..."
+    echo "$ZSH_PATH" | sudo tee -a /etc/shells >/dev/null
 fi
+
+CURRENT_SHELL="$(getent passwd "$USER" | cut -d: -f7)"
+
+if [ "$CURRENT_SHELL" != "$ZSH_PATH" ]; then
+    chsh -s "$ZSH_PATH"
+fi
+
+echo "==> Setting Vim as default Git editor..."
+git config --global core.editor "vim"
 
 echo "==> Installing Oh My Zsh..."
 if [ ! -d "$HOME/.oh-my-zsh" ]; then
@@ -30,29 +51,34 @@ if [ ! -d "$HOME/.oh-my-zsh" ]; then
         "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
 fi
 
-echo "==> Installing zsh-syntax-highlighting plugin..."
+echo "==> Installing zsh-syntax-highlighting..."
 ZSH_CUSTOM="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
-if [ ! -d "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting" ]; then
+PLUGIN_DIR="$ZSH_CUSTOM/plugins/zsh-syntax-highlighting"
+
+mkdir -p "$ZSH_CUSTOM/plugins"
+
+if [ ! -d "$PLUGIN_DIR" ]; then
     git clone https://github.com/zsh-users/zsh-syntax-highlighting.git \
-        "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting"
+        "$PLUGIN_DIR"
 fi
 
-echo "==> Enabling plugin in .zshrc..."
+echo "==> Configuring Oh My Zsh plugins..."
 ZSHRC="$HOME/.zshrc"
+touch "$ZSHRC"
 
-# Ensure plugins line exists, then append plugin if missing
-if grep -q "^plugins=" "$ZSHRC"; then
-    if ! grep -q "zsh-syntax-highlighting" "$ZSHRC"; then
-        sed -i 's/^plugins=(\(.*\))/plugins=(\1 zsh-syntax-highlighting)/' "$ZSHRC"
+if grep -q '^plugins=' "$ZSHRC"; then
+    if ! grep '^plugins=' "$ZSHRC" | grep -q 'zsh-syntax-highlighting'; then
+        sed -i '/^plugins=/ s/)/ zsh-syntax-highlighting)/' "$ZSHRC"
     fi
 else
-    echo "plugins=(zsh-syntax-highlighting)" >> "$ZSHRC"
+    echo 'plugins=(zsh-syntax-highlighting)' >> "$ZSHRC"
 fi
 
-echo "==> Installing VS Code..."
+echo "==> Installing Visual Studio Code repository..."
 if [ ! -f /etc/yum.repos.d/vscode.repo ]; then
     sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc
-    sudo tee /etc/yum.repos.d/vscode.repo > /dev/null <<EOF
+
+    sudo tee /etc/yum.repos.d/vscode.repo >/dev/null <<'EOF'
 [code]
 name=Visual Studio Code
 baseurl=https://packages.microsoft.com/yumrepos/vscode
@@ -62,19 +88,40 @@ gpgkey=https://packages.microsoft.com/keys/microsoft.asc
 EOF
 fi
 
-sudo dnf check-update || true
-sudo dnf install -y code
+echo "==> Installing Visual Studio Code..."
+sudo dnf5 install -y code
 
 echo "==> Configuring Vim..."
 VIMRC="$HOME/.vimrc"
+touch "$VIMRC"
 
-if ! grep -q "inoremap jk <Esc>" "$VIMRC" 2>/dev/null; then
-    cat <<'EOF' >> "$VIMRC"
+if ! grep -Fq 'inoremap jk <Esc>' "$VIMRC"; then
+    cat >> "$VIMRC" <<'EOF'
 
 " Use 'jk' to exit insert mode
 inoremap jk <Esc>
 EOF
 fi
 
-echo "==> Installation complete!"
-echo "NOTE: Restart your terminal or run 'exec zsh' to apply changes."
+echo "==> Verifying Git editor..."
+git config --global --get core.editor
+
+echo
+echo "========================================"
+echo " Installation completed successfully!"
+echo "========================================"
+echo
+echo "Installed:"
+echo "  - Development Tools"
+echo "  - Git, Curl, Wget"
+echo "  - Zsh + Oh My Zsh"
+echo "  - zsh-syntax-highlighting"
+echo "  - Rust + Cargo + Rustfmt"
+echo "  - Vim configuration"
+echo "  - Git default editor: Vim"
+echo "  - Visual Studio Code"
+echo
+echo "NOTE: Restart your terminal or run:"
+echo "  exec zsh"
+echo
+echo "If Zsh is not your login shell, log out and back in."
